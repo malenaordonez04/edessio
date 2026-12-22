@@ -1,72 +1,76 @@
-import React, {useState} from "react";
+import React, { useState } from "react";
 import { FaStar } from "react-icons/fa";
 import axios from "axios";
-import { useSelector, type UseSelector } from "react-redux";
+import { useSelector } from "react-redux";
 import type { RootState } from "../app/store";
-import Button from "../components/Button";
+import { API_BASE_URL } from "../config/api";
 
 type ReviewFormProps = {
-    tutorId: String;
-    onReviewSubmit: () => void; //Función para avisar que se envió una reseña.
+    tutorId: string;
+    onReviewSubmit: () => void;
 };
 
-const ReviewForm: React.FC<ReviewFormProps> = ({tutorId, onReviewSubmit}) => {
-    const {token} = useSelector((state: RootState) => state.auth);
+const ReviewForm: React.FC<ReviewFormProps> = ({ tutorId, onReviewSubmit }) => {
+    const { token } = useSelector((state: RootState) => state.auth);
     const [rating, setRating] = useState(0);
     const [hover, setHover] = useState(0);
-    const [comment, setComment] = useState('');
-    const [message, setMessage] = useState('');
-    //El messageType puede ser o success, o error, o "". Por defecto está en "".
-    const [messageType, setMessageType] = useState<'success' | 'error' | ''>('');
+    const [comment, setComment] = useState("");
+    const [message, setMessage] = useState("");
+    const [messageType, setMessageType] = useState<"success" | "error" | "">("");
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (rating === 0 && !comment) {
-            setMessage('Por favor, seleccioná una calificación o escribí un comentario.');
-            setMessageType('error');
+        if (rating === 0 && !comment.trim()) {
+            setMessage("Por favor, seleccioná una calificación o escribí un comentario.");
+            setMessageType("error");
             return;
         }
 
         try {
-            const config = { headers: {Authorization: `Bearer ${token}`}};
-            const reviewData = {tutorId, rating, comment};
-            await axios.post('http://localhost:5001/api/reviews', reviewData, config);
-            setMessage('¡Gracias por tu reseña!');
-            setMessageType('success');
+            const config = { headers: { Authorization: `Bearer ${token}` } };
+            const reviewData = { tutorId, rating, comment: comment.trim() };
+            await axios.post(API_BASE_URL + "/api/reviews", reviewData, config);
+            setMessage("¡Gracias por tu reseña!");
+            setMessageType("success");
             setRating(0);
-            setComment('');
-            onReviewSubmit(); //Llama a la función para refrescar reseñas.
+            setComment("");
+            onReviewSubmit();
 
             setTimeout(() => {
-                setMessage('');
-            }, 3000);
+                setMessage("");
+                setMessageType("");
+            }, 3500);
         } catch (error) {
-            setMessage('Error al enviar la reseña');
-            setMessageType('error');
+            const backendMessage =
+                axios.isAxiosError(error) && error.response?.data?.message
+                    ? error.response.data.message
+                    : "Error al enviar la reseña. Intentá nuevamente.";
+            setMessage(backendMessage);
+            setMessageType("error");
         }
-    }
+    };
 
     return (
-        <div className="w-full md:w-[50%]  py-6 px-8">
-            <h3 className="text-2xl font-semibold text-gray-800 text-center">¿Querés dejar tu reseña?</h3>
-            <form onSubmit={handleSubmit}>
-                {/*Sistema de estrellas interactivo */}
-                <div className="flex justify-center mt-4 mb-6">
-                    {/*Hacemos un bucle que repite 5 veces para mostrar las estrellas */}
+        <div className="w-full max-w-2xl mx-auto py-2">
+            <h3 className="text-xl sm:text-2xl font-bold text-gray-900 text-center">
+                ¿Querés dejar tu reseña?
+            </h3>
+
+            <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+                <div className="flex items-center justify-center">
                     {[...Array(5)].map((_, index) => {
                         const starValue = index + 1;
                         return (
-                            <label key={starValue} className="cursor-pointer">
+                            <label key={starValue} className="cursor-pointer p-1">
                                 <input
                                     type="radio"
                                     name="rating"
                                     value={starValue}
                                     onClick={() => setRating(starValue)}
-                                    className="hidden" //Ocultamos el botón de radio
+                                    className="hidden"
                                 />
-                                <FaStar 
-                                    size={24}
-                                    className="mr-1"
+                                <FaStar
+                                    size={28}
                                     color={starValue <= (hover || rating) ? "#ffc107" : "#e4e5e9"}
                                     onMouseEnter={() => setHover(starValue)}
                                     onMouseLeave={() => setHover(0)}
@@ -75,41 +79,51 @@ const ReviewForm: React.FC<ReviewFormProps> = ({tutorId, onReviewSubmit}) => {
                         );
                     })}
 
-                {/*Botón para limpiar la selección de rating */}
-                {rating > 0 && (
-                    <button
-                        type="button"
-                        onClick={() => setRating(0)}
-                        className="ml-4 text-sm text-gray-500 hover:text-red-500"
-                    >
-                        Limpiar
-                    </button>
-                )}
+                    {rating > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => setRating(0)}
+                            className="ml-3 text-xs font-medium text-gray-500 hover:text-red-500 cursor-pointer"
+                        >
+                            Limpiar
+                        </button>
+                    )}
                 </div>
 
-                <div className="mb-2">
-                    <textarea 
+                <div>
+                    <textarea
                         name="comment"
                         value={comment}
                         onChange={(e) => setComment(e.target.value)}
                         placeholder="Escribí tu comentario acá... (opcional)"
                         rows={3}
-                        className="w-full p-4 mt-2 border  rounded-md focus:outline-none focus:ring-2 focus:ring-secondary" 
+                        className="w-full p-4 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-secondary resize-none"
                     />
                 </div>
-                <div className="flex justify-center sm:justify-end">
-                    {/* <Button type="submit">Enviar Reseña</Button> */}
+
+                <div className="flex justify-center">
                     <button
                         type="submit"
-                        className="w-full sm:w-[30%] rounded-xl p-2 border border-primary hover:border-transparent shadow-sm text-center text-primary hover:bg-primary hover:text-accent transition duration-300 ease-in-out"
+                        className="w-full sm:w-auto px-8 py-3 rounded-full bg-primary text-white font-semibold text-sm hover:opacity-90 transition-opacity shadow-xs cursor-pointer"
                     >
                         Enviar Reseña
                     </button>
-                  {message && (<p className={`my-2 text-start text-sm p-3 rounded-xl ${messageType === 'success' ? 'text-primary bg-green-500' : 'text-white bg-red-500'}`}>{message}</p>)}
                 </div>
+
+                {message && (
+                    <div
+                        className={`p-3.5 rounded-xl text-sm font-medium text-center ${
+                            messageType === "success"
+                                ? "bg-green-50 text-green-700 border border-green-200"
+                                : "bg-red-50 text-red-700 border border-red-200"
+                        }`}
+                    >
+                        {message}
+                    </div>
+                )}
             </form>
         </div>
-    )
-}
+    );
+};
 
-export default ReviewForm
+export default ReviewForm;

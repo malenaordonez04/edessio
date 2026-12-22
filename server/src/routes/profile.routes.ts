@@ -1,14 +1,22 @@
 import { Router } from "express";
-import { updateUserProfile, getUserProfile, changePassword } from "../controllers/profile.controller";
-import { protect } from "../middleware/auth.middleware";
+import {
+    updateUserProfile,
+    getUserProfile,
+    changePassword
+} from "../controllers/profile.controller";
+import { uploadTutorCv } from "../controllers/cv.controller";
+import { protect, isTutor } from "../middleware/auth.middleware";
+import { handleProfilePictureUpload } from "../middleware/upload.middleware";
+import { handleCvUpload } from "../middleware/uploadCv.middleware";
 
-import { upload } from "../middleware/upload.middleware";
 const router = Router();
 
-//Aseguramos la ruta con protect para verificar que el usuario tenga los permisos necesarios para actualizar el perfil.
-router.get('/', protect, getUserProfile);
-router.put('/', protect, upload.single("profilePicture"), updateUserProfile);
+// Rutas del perfil del usuario logueado (todas requieren JWT válido vía protect)
+router.get("/", protect, getUserProfile);
+router.put("/", protect, handleProfilePictureUpload, updateUserProfile);
+router.put("/password", protect, changePassword);
 
-router.put('/password', protect, changePassword)
+// Subida o reemplazo del CV (isTutor corre ANTES de handleCvUpload para no guardar archivos de alumnos/admins)
+router.post("/cv", protect, isTutor, handleCvUpload, uploadTutorCv);
 
 export default router;

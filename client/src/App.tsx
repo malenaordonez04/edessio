@@ -3,28 +3,42 @@ import RegisterPage from './pages/RegisterPage';
 import LoginPage from './pages/LoginPage';
 import Navbar from './components/Navbar';
 import ProtectedRoute from './components/ProtectedRoute';
+import AdminRoute from './components/AdminRoute';
 import ProfilePage from './pages/ProfilePage';
+import AdminPage from './pages/AdminPage';
 import FindTutorList from './pages/FindTutorPage';
 import TutorProfilePage from './pages/TutorProfilePage';
 import HomePage from "./pages/HomePage";
+import Footer from './components/Footer';
+
 function App() {
   return (
     <Router>
-     <Navbar  />
-      <main className='w-full'>
-      <Routes>
+      <div className='min-h-screen flex flex-col'>
+        <Navbar />
+        <main className='flex-grow'>
+          <Routes>
             <Route path='/register' element={<RegisterPage />} />
             <Route path='/login' element={<LoginPage />} />
             <Route path='/find-tutor' element={<FindTutorList />} />
             <Route path='/tutor/:id' element={<TutorProfilePage />} />
-            <Route path='/' element={<HomePage/>}/>
-            {/*La ruta que envuelve todas las rutas protegidas. Para entrar a las rutas protegidas, primero tiene que pasar por ProtectedRoute que chequea si tiene los permisos necesarios*/}
-            <Route element={<ProtectedRoute />}> 
-              <Route path='/profile' element={<ProfilePage />}/>
+            <Route path='/' element={<HomePage />} />
+
+            {/* Rutas protegidas para cualquier usuario logueado */}
+            <Route element={<ProtectedRoute />}>
+              <Route path='/profile' element={<ProfilePage />} />
             </Route>
-      </Routes>
-      </main>
+
+            {/* Rutas exclusivas para administradores */}
+            <Route element={<AdminRoute />}>
+              <Route path='/admin' element={<AdminPage />} />
+            </Route>
+          </Routes>
+        </main>
+        <Footer />
+      </div>
     </Router>
-  )
+  );
 }
-export default App
+
+export default App;

@@ -3,6 +3,7 @@ import { useSelector } from "react-redux";
 import axios from "axios";
 import type { RootState } from "../../app/store";
 import { MdAccessTime, MdCheckCircle } from "react-icons/md";
+import { API_BASE_URL } from "../../config/api";
 
 interface DaySchedule {
     day: string;
@@ -32,7 +33,7 @@ const AvailabilityTab: React.FC<AvailabilityTabProps> = ({ tutorId }) => {
         const fetchMyAvailability = async () => {
             if (!token) return;
             try {
-                const res = await axios.get("http://localhost:5001/api/bookings/availability", {
+                const res = await axios.get(API_BASE_URL + "/api/bookings/availability", {
                     headers: { Authorization: `Bearer ${token}` }
                 });
 
@@ -75,7 +76,7 @@ const AvailabilityTab: React.FC<AvailabilityTabProps> = ({ tutorId }) => {
         try {
             const filteredSchedule = schedule.filter((d) => d.slots.length > 0);
             await axios.put(
-                "http://localhost:5001/api/bookings/availability",
+                API_BASE_URL + "/api/bookings/availability",
                 { schedule: filteredSchedule },
                 { headers: { Authorization: `Bearer ${token}` } }
             );

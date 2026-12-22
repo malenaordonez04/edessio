@@ -1,14 +1,22 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useSelector } from "react-redux";
 import axios from "axios";
+import { io } from "socket.io-client";
 import type { RootState } from "../../app/store";
+import { capitalize } from "../../utils/textFormatters";
 import {
     MdCheckCircle,
     MdAccessTime,
     MdMessage,
     MdCalendarToday,
-    MdArrowForward
+    MdArrowForward,
+    MdAttachMoney,
+    MdVerifiedUser,
+    MdDoneAll,
+    MdPeople,
+    MdPayment
 } from "react-icons/md";
+import { API_BASE_URL } from "../../config/api";
 
 interface BookingItem {
     _id: string;
@@ -16,7 +24,15 @@ interface BookingItem {
     date: string;
     dayName: string;
     timeSlot: string;
-    status: "pending" | "confirmed" | "rejected" | "cancelled";
+    status:
+        | "pending"
+        | "awaiting_payment"
+        | "confirmed"
+        | "awaiting_confirmation"
+        | "completed"
+        | "disputed"
+        | "rejected"
+        | "cancelled";
     student: {
         _id: string;
         name: string;
@@ -30,6 +46,17 @@ interface BookingItem {
     };
 }
 
+interface TutorStats {
+    releasedThisMonth: number;
+    totalReleased: number;
+    heldAmount: number;
+    frozenAmount: number;
+    completedThisMonth: number;
+    upcomingConfirmed: number;
+    pendingRequests: number;
+    uniqueStudents: number;
+}
+
 interface DashboardTabProps {
     setActiveTab: (tab: string) => void;
 }
@@ -40,7 +67,6 @@ const formatShortDate = (dateStr: string): string => {
     return `${day}/${month}`;
 };
 
-// Obtenemos la fecha de hoy en formato "YYYY-MM-DD" para filtrar clases que ya pasaron
 const getTodayString = (): string => {
     const now = new Date();
     const year = now.getFullYear();
@@ -53,35 +79,64 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ setActiveTab }) => {
     const { token, user } = useSelector((state: RootState) => state.auth);
     const [bookings, setBookings] = useState<BookingItem[]>([]);
     const [conversationsCount, setConversationsCount] = useState<number>(0);
+    const [tutorStats, setTutorStats] = useState<TutorStats | null>(null);
     const [loading, setLoading] = useState<boolean>(true);
 
     const isTutor = user?.role === "tutor";
+    const myId = String((user as any)?._id || (user as any)?.id || "");
     const todayStr = getTodayString();
 
-    useEffect(() => {
-        const fetchDashboardData = async () => {
+    const fetchDashboardData = useCallback(
+        async (showSpinner = false) => {
             if (!token) return;
+            if (showSpinner) setLoading(true);
             try {
                 const config = { headers: { Authorization: `Bearer ${token}` } };
 
-                const [bookingsRes, conversationsRes] = await Promise.all([
-                    axios.get("http://localhost:5001/api/bookings/my-bookings", config),
-                    axios.get("http://localhost:5001/api/messages/conversations", config)
-                ]);
+                const requests: Promise<any>[] = [
+                    axios.get(API_BASE_URL + "/api/bookings/my-bookings", config),
+                    axios.get(API_BASE_URL + "/api/messages/conversations", config)
+                ];
 
-                setBookings(bookingsRes.data);
+                if (isTutor) {
+                    requests.push(axios.get(API_BASE_URL + "/api/bookings/tutor-stats", config));
+                }
+
+                const [bookingsRes, conversationsRes, statsRes] = await Promise.all(requests);
+
+                setBookings(Array.isArray(bookingsRes.data) ? bookingsRes.data : []);
                 setConversationsCount(Array.isArray(conversationsRes.data) ? conversationsRes.data.length : 0);
+                if (isTutor && statsRes?.data) {
+                    setTutorStats(statsRes.data);
+                }
             } catch (error) {
                 console.error("Error al cargar datos del dashboard:", error);
             } finally {
                 setLoading(false);
             }
+        },
+        [token, isTutor]
+    );
+
+    useEffect(() => {
+        fetchDashboardData(true);
+    }, [fetchDashboardData]);
+
+    // Refresca KPIs y listas en vivo ante cambios de reservas o pagos
+    useEffect(() => {
+        if (!token || !myId) return;
+        const socket = io(API_BASE_URL);
+        socket.on("connect", () => {
+            socket.emit("register", myId);
+        });
+        socket.on("booking_updated", () => {
+            fetchDashboardData(false);
+        });
+        return () => {
+            socket.disconnect();
         };
+    }, [token, myId, fetchDashboardData]);
 
-        fetchDashboardData();
-    }, [token]);
-
-    // Guarda el contacto de la reserva y abre ChatTab directo en su conversación
     const handleOpenChat = (counterpart?: { _id: string; name: string; profilePicture?: string }) => {
         if (!counterpart?._id) return;
         localStorage.setItem(
@@ -96,30 +151,108 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ setActiveTab }) => {
         setActiveTab("messages");
     };
 
-    // Filtramos solo las clases confirmadas cuya fecha sea hoy o futura, ordenadas cronológicamente
     const upcomingConfirmed = bookings
         .filter((b) => b.status === "confirmed" && b.date >= todayStr)
         .sort((a, b) => a.date.localeCompare(b.date) || a.timeSlot.localeCompare(b.timeSlot));
 
     const pendingBookings = bookings.filter((b) => b.status === "pending");
+    const awaitingPaymentBookings = bookings.filter((b) => b.status === "awaiting_payment");
 
     if (loading) {
         return <div className="p-6 text-center text-gray-500">Cargando resumen de actividad...</div>;
     }
+
+    const currentMonthName = new Date().toLocaleDateString("es-AR", { month: "long" });
 
     return (
         <div className="space-y-6">
             {/* Encabezado de bienvenida */}
             <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
                 <h2 className="text-2xl font-bold text-gray-800">
-                    ¡Hola, {user?.name || "Usuario"}!
+                    ¡Hola, {capitalize(user?.name || "Usuario")}!
                 </h2>
                 <p className="text-sm text-gray-500 mt-1">
                     {isTutor
-                        ? "Este es el resumen de tus próximas clases, solicitudes pendientes y mensajes con alumnos."
+                        ? "Este es el resumen de tus ingresos, próximas clases, solicitudes pendientes y mensajes con alumnos."
                         : "Acá podés ver tus próximas clases confirmadas y el estado de tus solicitudes."}
                 </p>
             </div>
+
+            {/* Métricas económicas y de desempeño (solo Profesor) */}
+            {isTutor && tutorStats && (
+                <div className="space-y-3">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 px-1">
+                        Tus métricas • {capitalize(currentMonthName)}
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                        <div className="bg-primary text-white rounded-xl shadow-sm p-5 space-y-1">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-white/75">
+                                    Ingresos liberados (mes)
+                                </span>
+                                <MdAttachMoney className="h-5 w-5 text-accent" />
+                            </div>
+                            <p className="text-2xl font-extrabold text-accent">
+                                ${tutorStats.releasedThisMonth.toLocaleString("es-AR")}
+                            </p>
+                            <p className="text-[11px] text-white/65">
+                                Neto 80% • Histórico: ${tutorStats.totalReleased.toLocaleString("es-AR")}
+                            </p>
+                        </div>
+
+                        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 space-y-1">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-gray-500">
+                                    Saldo en custodia
+                                </span>
+                                <MdVerifiedUser className="h-5 w-5 text-primary" />
+                            </div>
+                            <p className="text-2xl font-extrabold text-gray-900">
+                                ${tutorStats.heldAmount.toLocaleString("es-AR")}
+                            </p>
+                            {tutorStats.frozenAmount > 0 ? (
+                                <p className="text-[11px] text-orange-600 font-medium">
+                                    En revisión: ${tutorStats.frozenAmount.toLocaleString("es-AR")}
+                                </p>
+                            ) : (
+                                <p className="text-[11px] text-gray-400">
+                                    Se libera al validar PIN o 48 hs
+                                </p>
+                            )}
+                        </div>
+
+                        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 space-y-1">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-gray-500">
+                                    Clases completadas (mes)
+                                </span>
+                                <MdDoneAll className="h-5 w-5 text-emerald-600" />
+                            </div>
+                            <p className="text-2xl font-extrabold text-gray-900">
+                                {tutorStats.completedThisMonth}
+                            </p>
+                            <p className="text-[11px] text-gray-400">
+                                Confirmadas por dar: {tutorStats.upcomingConfirmed}
+                            </p>
+                        </div>
+
+                        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 space-y-1">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-gray-500">
+                                    Alumnos atendidos
+                                </span>
+                                <MdPeople className="h-5 w-5 text-secondary" />
+                            </div>
+                            <p className="text-2xl font-extrabold text-gray-900">
+                                {tutorStats.uniqueStudents}
+                            </p>
+                            <p className="text-[11px] text-gray-400">
+                                Estudiantes con clases completadas
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Tarjetas de resumen rápido */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -143,9 +276,13 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ setActiveTab }) => {
                     </div>
                     <div>
                         <p className="text-sm text-gray-500">
-                            {isTutor ? "Solicitudes por aprobar" : "Pendientes de confirmar"}
+                            {isTutor ? "Solicitudes por aprobar" : "Por aprobar / pagar"}
                         </p>
-                        <p className="text-2xl font-bold text-gray-900">{pendingBookings.length}</p>
+                        <p className="text-2xl font-bold text-gray-900">
+                            {isTutor
+                                ? pendingBookings.length
+                                : pendingBookings.length + awaitingPaymentBookings.length}
+                        </p>
                     </div>
                 </button>
 
@@ -164,20 +301,41 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ setActiveTab }) => {
                 </button>
             </div>
 
+            {/* Banner para alumnos si tienen clases aceptadas esperando pago */}
+            {!isTutor && awaitingPaymentBookings.length > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <p className="text-sm text-amber-900 flex items-center gap-2 font-medium">
+                        <MdPayment className="h-5 w-5 text-amber-600 flex-shrink-0" />
+                        <span>
+                            {awaitingPaymentBookings.length === 1
+                                ? "Tenés 1 clase aceptada esperando tu pago para quedar confirmada."
+                                : `Tenés ${awaitingPaymentBookings.length} clases aceptadas esperando tu pago para quedar confirmadas.`}
+                        </span>
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => setActiveTab("agenda")}
+                        className="text-sm font-bold text-amber-950 flex items-center gap-1 hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                        Ir a Mis Reservas <MdArrowForward />
+                    </button>
+                </div>
+            )}
+
             {/* Banner si hay solicitudes pendientes */}
             {pendingBookings.length > 0 && (
                 <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                     <p className="text-sm text-yellow-800">
                         {isTutor
                             ? `Tenés ${pendingBookings.length} solicitud(es) de clase esperando tu confirmación.`
-                            : `Tenés ${pendingBookings.length} solicitud(es) esperando que el profesor confirme el horario.`}
+                            : `Tenés ${pendingBookings.length} solicitud(es) esperando que el profesor acepte el horario.`}
                     </p>
                     <button
                         type="button"
                         onClick={() => setActiveTab("agenda")}
-                        className="text-sm font-semibold text-yellow-900 flex items-center gap-1 hover:underline cursor-pointer"
+                        className="text-sm font-semibold text-yellow-900 flex items-center gap-1 hover:underline cursor-pointer whitespace-nowrap"
                     >
-                        Revisar en Agenda <MdArrowForward />
+                        {isTutor ? "Revisar en Agenda" : "Ver en Mis Reservas"} <MdArrowForward />
                     </button>
                 </div>
             )}
@@ -224,10 +382,10 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ setActiveTab }) => {
                                         />
                                         <div>
                                             <p className="font-bold text-gray-900 text-sm">
-                                                {booking.subject} —{" "}
+                                                {capitalize(booking.subject)} —{" "}
                                                 {isTutor
-                                                    ? `Alumno: ${counterpart?.name}`
-                                                    : `Profesor: ${counterpart?.name}`}
+                                                    ? `Alumno: ${capitalize(counterpart?.name)}`
+                                                    : `Profesor: ${capitalize(counterpart?.name)}`}
                                             </p>
                                             <p className="text-xs text-gray-500">
                                                 {booking.dayName} {formatShortDate(booking.date)} a las {booking.timeSlot} hs

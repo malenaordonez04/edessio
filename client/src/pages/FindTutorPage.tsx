@@ -10,16 +10,13 @@ import {
     MdSearchOff,
     MdRefresh,
     MdExpandMore,
-    MdCheck
+    MdCheck,
+    MdVerifiedUser
 } from "react-icons/md";
 import TutorCard from "../components/TutorCard";
-import type { Tutor } from "../types";
+import type { ISubject, Tutor } from "../types";
 import useDebounce from "../hooks/useDebounce";
-
-interface ISubject {
-    _id: string;
-    name: string;
-}
+import { API_BASE_URL } from "../config/api";
 
 const MODALITY_FILTERS = [
     { value: "", label: "Todas" },
@@ -42,12 +39,13 @@ const FindTutorList: React.FC = () => {
     const [tutors, setTutors] = useState<Tutor[]>([]);
     const [loading, setLoading] = useState(true);
 
-    // Filtros
+    // Filtros visibles: única fuente de verdad para cada búsqueda
     const [searchQuery, setSearchQuery] = useState(initialSearchParam);
     const [subject, setSubject] = useState("");
     const [modality, setModality] = useState("");
     const [minPrice, setMinPrice] = useState("");
     const [maxPrice, setMaxPrice] = useState("");
+    const [onlyVerified, setOnlyVerified] = useState(false);
 
     const [allSubjects, setAllSubjects] = useState<ISubject[]>([]);
     const [urlParamProcessed, setUrlParamProcessed] = useState(false);
@@ -61,11 +59,11 @@ const FindTutorList: React.FC = () => {
     const debouncedMinPrice = useDebounce(minPrice, 800);
     const debouncedMaxPrice = useDebounce(maxPrice, 800);
 
-    // Cargamos las materias y sincronizamos ?search= si vino desde la Home
+    // Cargamos las materias (en orden alfabético) y sincronizamos ?search= si vino desde la Home
     useEffect(() => {
         const fetchAllSubjects = async () => {
             try {
-                const response = await axios.get("http://localhost:5001/api/subjects");
+                const response = await axios.get(API_BASE_URL + "/api/subjects");
                 const loadedSubjects: ISubject[] = response.data;
                 setAllSubjects(loadedSubjects);
 
@@ -101,7 +99,7 @@ const FindTutorList: React.FC = () => {
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
-    // Buscamos profesores filtrados
+    // Buscamos profesores filtrados (orden global: verificados primero → mejor calificación)
     useEffect(() => {
         const fetchTutors = async () => {
             setLoading(true);
@@ -123,8 +121,11 @@ const FindTutorList: React.FC = () => {
                 if (debouncedMaxPrice) {
                     params.append("maxPrice", debouncedMaxPrice);
                 }
+                if (onlyVerified) {
+                    params.append("verified", "true");
+                }
 
-                const response = await axios.get("http://localhost:5001/api/tutors", { params });
+                const response = await axios.get(API_BASE_URL + "/api/tutors", { params });
                 setTutors(response.data);
             } catch (error) {
                 console.error("Error al obtener los tutores:", error);
@@ -134,13 +135,11 @@ const FindTutorList: React.FC = () => {
         };
 
         fetchTutors();
-    }, [debouncedSearchQuery, subject, modality, debouncedMinPrice, debouncedMaxPrice]);
+    }, [debouncedSearchQuery, subject, modality, debouncedMinPrice, debouncedMaxPrice, onlyVerified]);
 
-    // Nombre de la materia seleccionada actualmente para mostrarlo en el botón
     const selectedSubjectName =
         allSubjects.find((s) => s._id === subject)?.name || "Todas las materias";
 
-    // Lista de materias filtrada dentro del desplegable
     const filteredDropdownSubjects = allSubjects.filter((s) =>
         normalizeText(s.name).includes(normalizeText(subjectFilterInput))
     );
@@ -150,7 +149,8 @@ const FindTutorList: React.FC = () => {
         subject,
         modality,
         minPrice,
-        maxPrice
+        maxPrice,
+        onlyVerified
     ].filter(Boolean).length;
 
     const handleClearFilters = () => {
@@ -159,6 +159,7 @@ const FindTutorList: React.FC = () => {
         setModality("");
         setMinPrice("");
         setMaxPrice("");
+        setOnlyVerified(false);
         setSubjectFilterInput("");
         if (searchParams.has("search")) {
             setSearchParams({});
@@ -167,7 +168,7 @@ const FindTutorList: React.FC = () => {
 
     return (
         <div className="min-h-screen bg-slate-50/60 pb-16">
-            {/* ================= CABECERA CON TONO CERCANO Y HUMANO ================= */}
+            {/* ================= CABECERA ================= */}
             <section className="relative bg-slate-50 border-b border-gray-200/70 pt-10 pb-14">
                 <div
                     className="absolute inset-0 opacity-40 pointer-events-none"
@@ -194,7 +195,6 @@ const FindTutorList: React.FC = () => {
                 <div className="bg-white rounded-2xl border border-gray-200/80 shadow-lg shadow-gray-200/50 p-5 sm:p-6 space-y-5">
                     {/* FILA 1: Búsqueda por nombre + Desplegable buscable de materia */}
                     <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-                        {/* Input de búsqueda por nombre */}
                         <div className="md:col-span-7">
                             <label className="block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1.5">
                                 Nombre del profesor
@@ -221,7 +221,6 @@ const FindTutorList: React.FC = () => {
                             </div>
                         </div>
 
-                        {/* Combobox buscable de materia */}
                         <div className="md:col-span-5 relative" ref={subjectDropdownRef}>
                             <label className="block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1.5">
                                 Materia
@@ -250,10 +249,8 @@ const FindTutorList: React.FC = () => {
                                 />
                             </button>
 
-                            {/* Menú flotante con filtro de texto */}
                             {isSubjectMenuOpen && (
                                 <div className="absolute left-0 right-0 mt-1.5 bg-white border border-gray-200 rounded-xl shadow-xl z-30 overflow-hidden">
-                                    {/* Buscador interno */}
                                     <div className="p-2 border-b border-gray-100 bg-gray-50/70">
                                         <div className="relative flex items-center">
                                             <MdSearch className="h-4 w-4 text-gray-400 absolute left-2.5 pointer-events-none" />
@@ -277,7 +274,6 @@ const FindTutorList: React.FC = () => {
                                         </div>
                                     </div>
 
-                                    {/* Listado scrolleable con altura controlada */}
                                     <div className="max-h-56 overflow-y-auto divide-y divide-gray-50">
                                         <button
                                             type="button"
@@ -334,7 +330,6 @@ const FindTutorList: React.FC = () => {
 
                     {/* FILA 2: Píldoras de Modalidad + Rango de Precio + Limpiar Filtros */}
                     <div className="pt-4 border-t border-gray-100 grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
-                        {/* Píldoras de Modalidad */}
                         <div className="lg:col-span-5">
                             <label className="block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1.5">
                                 Modalidad
@@ -347,6 +342,11 @@ const FindTutorList: React.FC = () => {
                                             key={opt.value}
                                             type="button"
                                             onClick={() => setModality(opt.value)}
+                                            title={
+                                                opt.value === "remote" || opt.value === "in-person"
+                                                    ? "Incluye también profesores con modalidad híbrida"
+                                                    : undefined
+                                            }
                                             className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                                                 isActive
                                                     ? "bg-primary text-white shadow-xs"
@@ -360,7 +360,6 @@ const FindTutorList: React.FC = () => {
                             </div>
                         </div>
 
-                        {/* Rango de Precio Mínimo y Máximo */}
                         <div className="lg:col-span-5">
                             <label className="block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1.5">
                                 Precio por hora
@@ -392,7 +391,6 @@ const FindTutorList: React.FC = () => {
                             </div>
                         </div>
 
-                        {/* Botón Limpiar Filtros */}
                         <div className="lg:col-span-2 flex justify-end">
                             <button
                                 type="button"
@@ -413,8 +411,8 @@ const FindTutorList: React.FC = () => {
                     </div>
                 </div>
 
-                {/* ================= BARRA DE ESTADO DE RESULTADOS ================= */}
-                <div className="flex items-center justify-between mt-8 mb-5 px-1">
+                {/* ================= BARRA DE ESTADO + SOLO VERIFICADOS ================= */}
+                <div className="flex flex-wrap items-center justify-between gap-3 mt-8 mb-5 px-1">
                     <div className="flex items-center gap-2 text-sm text-gray-600">
                         <MdFilterList className="text-primary h-4 w-4" />
                         {loading ? (
@@ -427,6 +425,20 @@ const FindTutorList: React.FC = () => {
                             </span>
                         )}
                     </div>
+
+                    <button
+                        type="button"
+                        aria-pressed={onlyVerified}
+                        onClick={() => setOnlyVerified((prev) => !prev)}
+                        className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+                            onlyVerified
+                                ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                                : "bg-white text-gray-700 border-gray-200 hover:border-emerald-400 hover:text-emerald-700"
+                        }`}
+                    >
+                        <MdVerifiedUser className="h-4 w-4" />
+                        <span>Solo verificados</span>
+                    </button>
                 </div>
 
                 {/* ================= GRILLA DE RESULTADOS ================= */}

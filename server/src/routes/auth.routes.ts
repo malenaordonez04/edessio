@@ -1,11 +1,17 @@
-import { Router } from "express"; 
-import { registerUser, loginUser } from "../controllers/auth.controller";
+import { Router } from "express";
+import {
+    registerUser,
+    loginUser,
+    requestPasswordReset,
+    resetPassword
+} from "../controllers/auth.controller";
+import { handleCvUpload } from "../middleware/uploadCv.middleware";
 
-//Creamos instancia del router.
 const router = Router();
 
-//Definimos las rutas.
-router.post("/register", registerUser);
+router.post("/register", handleCvUpload, registerUser);
 router.post("/login", loginUser);
+router.post("/forgot-password", requestPasswordReset);
+router.post("/reset-password", resetPassword);
 
-export default router
+export default router;

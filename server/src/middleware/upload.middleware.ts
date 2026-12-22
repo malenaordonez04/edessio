@@ -1,41 +1,46 @@
+import type { Request, Response, NextFunction } from "express";
 import multer from "multer";
-import path from "path";
-import fs from "fs";
 
-//Definimos la ruta absoluta hacia server/uploads
-const uploadDir = path.join(__dirname, "../../uploads");
+const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
-//Si la carpeta "Uploads" todavia no existe, Node la crea automaticamente para evitar errores.
-if (!fs.existsSync(uploadDir)) {
-    fs.mkdirSync(uploadDir, { recursive: true});
-}
-
-//Configuramos dónde y con qué  nombre se guarda cada imagen en el disco
-const storage = multer.diskStorage({
-    destination: (_req, _file, cb) => {
-        cb(null, uploadDir);
-    },
-    filename: (_req, file, cb) => {
-        //Generamos un nombre único usando la fecha actual + un número aleatorio + la extensión original.
-        const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`
-        const ext = path.extname(file.originalname);
-        cb(null, `avatar-${uniqueSuffix}${ext}`);
-    }
-});
-
-//Filtro de seguridad para aceptar únicamente archivos de imagen
-const fileFilter = (_req: any, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
-    if (file.mimetype.startsWith("image/")) {
-        cb(null, true);
-    } else{
-        cb(new Error("Solo se permiten archivos de imagen (JPG, PNG, WEBP."));
-    }
-};
-
-//Exportamos la configuración lista con un límite máximo de 5MB por foto.
 export const upload = multer({
-    storage,
-    fileFilter,
-    limits: {fileSize: 5 * 1024 * 1024}
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_IMAGE_SIZE_BYTES },
+    fileFilter: (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
+        if (ALLOWED_IMAGE_TYPES.includes(file.mimetype)) {
+            cb(null, true);
+        } else {
+            cb(new Error("Formato de imagen no válido. Subí JPG, PNG, WEBP o GIF."));
+        }
+    }
 });
 
+// Envuelve upload.single("profilePicture") para devolver JSON claro (400) en lugar de un 500 HTML
+export const handleProfilePictureUpload = (
+    req: Request,
+    res: Response,
+    next: NextFunction
+): void => {
+    upload.single("profilePicture")(req, res, (err: any) => {
+        if (!err) {
+            next();
+            return;
+        }
+        if (err instanceof multer.MulterError) {
+            if (err.code === "LIMIT_FILE_SIZE") {
+                res.status(400).json({
+                    message: "La imagen supera el tamaño máximo permitido de 5 MB."
+                });
+                return;
+            }
+            res.status(400).json({
+                message: "Error al procesar la imagen subida."
+            });
+            return;
+        }
+        res.status(400).json({
+            message: err.message || "No se pudo subir la imagen."
+        });
+    });
+};

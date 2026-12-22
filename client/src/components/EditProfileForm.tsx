@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import axios from "axios";
 import { type RootState } from "../app/store";
-import { login } from "../features/auth/authSlice";
+import { updateUser } from "../features/auth/authSlice";
 import type { Tutor, ISubject } from "../types";
 import {
     MdPhotoCamera,
@@ -11,9 +11,9 @@ import {
     MdPerson,
     MdLocationOn,
     MdAttachMoney,
-    MdAdd,
     MdSearch
 } from "react-icons/md";
+import { API_BASE_URL } from "../config/api";
 
 type EditProfileFormProps = {
     onClose: () => void;
@@ -21,21 +21,55 @@ type EditProfileFormProps = {
     currentProfile: Tutor;
 };
 
-// Sin "as const", TypeScript piensa que 'value' puede ser cualquier texto (string) y da error al guardarlo en formData.modality.
-// Con "as const", le aseguramos que los valores son fijos y exactos ("remote" | "in-person" | "hybrid").
 const MODALITY_OPTIONS = [
     { value: "remote", label: "Online" },
     { value: "in-person", label: "Presencial" },
     { value: "hybrid", label: "Híbrido" }
 ] as const;
 
-// Normaliza textos quitando tildes y mayúsculas para comparar sin duplicar materias (ej: "matematica" === "Matemática")
+const MAX_IMAGE_SIZE_MB = 5;
+const MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_SIZE_MB * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+
+const formatFileSize = (bytes: number): string => {
+    if (bytes < 1024 * 1024) {
+        return `${Math.round(bytes / 1024)} KB`;
+    }
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
+
 const normalizeText = (text: string) =>
     text
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .toLowerCase()
         .trim();
+
+// Filtra materias ignorando tildes/mayúsculas y prioriza las que empiezan con el texto tipeado
+const getFilteredSubjects = (
+    allSubjects: ISubject[],
+    selectedIds: string[],
+    rawQuery: string
+): ISubject[] => {
+    const q = normalizeText(rawQuery);
+    if (!q) {
+        return allSubjects.filter((s) => !selectedIds.includes(s._id));
+    }
+
+    const startsWithMatches: ISubject[] = [];
+    const includesMatches: ISubject[] = [];
+
+    for (const subj of allSubjects) {
+        const norm = normalizeText(subj.name);
+        if (norm.startsWith(q)) {
+            startsWithMatches.push(subj);
+        } else if (norm.includes(q)) {
+            includesMatches.push(subj);
+        }
+    }
+
+    return [...startsWithMatches, ...includesMatches];
+};
 
 const EditProfileForm: React.FC<EditProfileFormProps> = ({
     onClose,
@@ -46,15 +80,10 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
     const dispatch = useDispatch();
 
     const [allSubjects, setAllSubjects] = useState<ISubject[]>([]);
-
-    // Estados del buscador/creador unificado de materias
     const [subjectSearch, setSubjectSearch] = useState("");
     const [isSubjectDropdownOpen, setIsSubjectDropdownOpen] = useState(false);
-    const [addingSubject, setAddingSubject] = useState(false);
-    const [subjectError, setSubjectError] = useState("");
     const subjectBoxRef = useRef<HTMLDivElement>(null);
 
-    // Normalizamos las materias actuales del profesor a un array de IDs (strings)
     const getSubjectIds = (subjects: any[] | undefined): string[] => {
         if (!subjects || !Array.isArray(subjects)) return [];
         return subjects
@@ -77,26 +106,29 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
 
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
     const [previewUrl, setPreviewUrl] = useState<string>(currentProfile.profilePicture || "");
+    const [fileError, setFileError] = useState("");
 
     const [saving, setSaving] = useState(false);
     const [message, setMessage] = useState("");
     const [messageType, setMessageType] = useState<"success" | "error" | "">("");
 
+    const isTutor = user?.role === "tutor";
+    const requiresLocation = isTutor && formData.modality !== "remote";
+
     useEffect(() => {
         const fetchSubjects = async () => {
             try {
-                const response = await axios.get("http://localhost:5001/api/subjects");
-                setAllSubjects(response.data);
+                const response = await axios.get(API_BASE_URL + "/api/subjects");
+                setAllSubjects(Array.isArray(response.data) ? response.data : []);
             } catch (error) {
                 console.error("Error al cargar las materias", error);
             }
         };
-        if (user?.role === "tutor") {
+        if (isTutor) {
             fetchSubjects();
         }
-    }, [user?.role]);
+    }, [isTutor]);
 
-    // Cierra el desplegable de sugerencias si el usuario hace clic afuera
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
             if (
@@ -111,12 +143,36 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
+    // Libera la URL temporal de vista previa cuando se cambia de imagen o se cierra el modal
+    useEffect(() => {
+        return () => {
+            if (previewUrl.startsWith("blob:")) {
+                URL.revokeObjectURL(previewUrl);
+            }
+        };
+    }, [previewUrl]);
+
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
-        if (file) {
-            setSelectedFile(file);
-            setPreviewUrl(URL.createObjectURL(file));
+        if (!file) return;
+
+        if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+            setFileError("Formato no válido. Subí una imagen JPG, PNG, WEBP o GIF.");
+            e.target.value = "";
+            return;
         }
+
+        if (file.size > MAX_IMAGE_SIZE_BYTES) {
+            setFileError(
+                `La imagen pesa ${formatFileSize(file.size)} y el máximo permitido es ${MAX_IMAGE_SIZE_MB} MB.`
+            );
+            e.target.value = "";
+            return;
+        }
+
+        setFileError("");
+        setSelectedFile(file);
+        setPreviewUrl(URL.createObjectURL(file));
     };
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -138,54 +194,6 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
         });
     };
 
-    // Crea una materia nueva en la BDD o selecciona la existente si ya estaba cargada
-    const handleCreateOrSelectSubject = async () => {
-        const trimmed = subjectSearch.trim();
-        if (!trimmed) return;
-
-        setSubjectError("");
-        const normalizedQuery = normalizeText(trimmed);
-
-        // Si ya existe en la BDD (ignorando tildes y mayúsculas), la seleccionamos sin duplicar
-        const existing = allSubjects.find((s) => normalizeText(s.name) === normalizedQuery);
-        if (existing) {
-            if (!formData.subjects.includes(existing._id)) {
-                setFormData((prev) => ({
-                    ...prev,
-                    subjects: [...prev.subjects, existing._id]
-                }));
-            }
-            setSubjectSearch("");
-            setIsSubjectDropdownOpen(false);
-            return;
-        }
-
-        setAddingSubject(true);
-        try {
-            const res = await axios.post(
-                "http://localhost:5001/api/subjects",
-                { name: trimmed },
-                { headers: { Authorization: `Bearer ${token}` } }
-            );
-
-            const createdSubject: ISubject = res.data;
-            setAllSubjects((prev) => [...prev, createdSubject]);
-            setFormData((prev) => ({
-                ...prev,
-                subjects: [...prev.subjects, createdSubject._id]
-            }));
-            setSubjectSearch("");
-            setIsSubjectDropdownOpen(false);
-        } catch (error: any) {
-            setSubjectError(
-                error.response?.data?.message || "No se pudo agregar la materia. Intentá de nuevo."
-            );
-        } finally {
-            setAddingSubject(false);
-        }
-    };
-
-    // Resolvemos los objetos completos de las materias ya elegidas para mostrarlas como chips arriba
     const selectedSubjectObjects: ISubject[] = formData.subjects.map((id) => {
         const fromAll = allSubjects.find((s) => s._id === id);
         if (fromAll) return fromAll;
@@ -195,34 +203,48 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
         return fromProfile || { _id: id, name: "..." };
     });
 
-    // Filtramos las opciones del desplegable:
-    // - Si el buscador está vacío, mostramos hasta 6 sugerencias no seleccionadas aún
-    // - Si hay texto escrito, mostramos todas las coincidencias que contengan ese texto
-    const normalizedQuery = normalizeText(subjectSearch);
-    const filteredSuggestions = normalizedQuery
-        ? allSubjects.filter((s) => normalizeText(s.name).includes(normalizedQuery))
-        : allSubjects.filter((s) => !formData.subjects.includes(s._id)).slice(0, 6);
-
-    const hasExactMatch =
-        normalizedQuery.length > 0 &&
-        allSubjects.some((s) => normalizeText(s.name) === normalizedQuery);
+    const filteredSuggestions = getFilteredSubjects(allSubjects, formData.subjects, subjectSearch);
+    const hasSubjectQuery = Boolean(normalizeText(subjectSearch));
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-        setSaving(true);
         setMessage("");
+        setMessageType("");
+
+        if (isTutor) {
+            if (formData.subjects.length === 0) {
+                setMessage("Debés tener al menos una materia seleccionada.");
+                setMessageType("error");
+                return;
+            }
+            if (!formData.price || Number(formData.price) <= 0) {
+                setMessage("El precio por hora debe ser mayor a $0.");
+                setMessageType("error");
+                return;
+            }
+            if (requiresLocation && !formData.location.trim()) {
+                setMessage("Indicá tu ubicación para clases presenciales o híbridas.");
+                setMessageType("error");
+                return;
+            }
+        }
+
+        setSaving(true);
 
         try {
             const payload = new FormData();
-            payload.append("name", formData.name);
-            payload.append("location", formData.location);
-            payload.append("bio", formData.bio);
+            payload.append("name", formData.name.trim());
+            payload.append("bio", formData.bio.trim());
+
+            if (requiresLocation) {
+                payload.append("location", formData.location.trim());
+            }
 
             if (selectedFile) {
                 payload.append("profilePicture", selectedFile);
             }
 
-            if (user?.role === "tutor") {
+            if (isTutor) {
                 payload.append("modality", formData.modality);
                 payload.append("price", String(formData.price));
                 payload.append("subjects", JSON.stringify(formData.subjects));
@@ -234,21 +256,27 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
                 }
             };
 
-            const response = await axios.put("http://localhost:5001/api/profile", payload, config);
+            const response = await axios.put(API_BASE_URL + "/api/profile", payload, config);
             setMessage("¡Perfil actualizado con éxito!");
             setMessageType("success");
 
-            if (token) {
-                dispatch(login({ user: response.data, token }));
-            }
-
+            dispatch(updateUser(response.data));
             onProfileUpdate(response.data);
 
             setTimeout(() => {
                 onClose();
             }, 1100);
-        } catch (error) {
-            setMessage("No se pudo actualizar el perfil. Intentá nuevamente.");
+        } catch (error: any) {
+            if (error.response?.status === 413) {
+                setMessage(
+                    `La imagen supera el tamaño máximo permitido de ${MAX_IMAGE_SIZE_MB} MB.`
+                );
+            } else {
+                setMessage(
+                    error.response?.data?.message ||
+                        "No se pudo actualizar el perfil. Intentá nuevamente."
+                );
+            }
             setMessageType("error");
         } finally {
             setSaving(false);
@@ -296,58 +324,47 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
                         </span>
                     </label>
 
-                    <div className="flex-grow">
+                    <div className="flex-grow min-w-0">
                         <label
                             htmlFor="profilePictureInput"
                             className="inline-block text-sm font-semibold text-primary hover:underline cursor-pointer"
                         >
                             {selectedFile ? "Cambiar imagen seleccionada" : "Subir nueva foto de perfil"}
                         </label>
-                        <p className="text-xs text-gray-500 mt-0.5">
+                        <p className="text-xs text-gray-500 mt-0.5 truncate">
                             {selectedFile
-                                ? `Archivo listo: ${selectedFile.name}`
-                                : "Elegí una imagen JPG, PNG o WEBP desde tu dispositivo."}
+                                ? `Archivo listo: ${selectedFile.name} (${formatFileSize(selectedFile.size)})`
+                                : `JPG, PNG, WEBP o GIF · Máx. ${MAX_IMAGE_SIZE_MB} MB.`}
                         </p>
+                        {fileError && (
+                            <p className="text-xs font-medium text-red-600 mt-1">
+                                {fileError}
+                            </p>
+                        )}
                         <input
                             id="profilePictureInput"
                             type="file"
-                            accept="image/*"
+                            accept=".jpg,.jpeg,.png,.webp,.gif"
                             onChange={handleFileChange}
                             className="hidden"
                         />
                     </div>
                 </div>
 
-                {/* Nombre y Ubicación */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                        <label className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-gray-600 mb-1.5">
-                            <MdPerson className="text-gray-400 h-4 w-4" /> Nombre
-                        </label>
-                        <input
-                            type="text"
-                            name="name"
-                            value={formData.name}
-                            onChange={handleChange}
-                            required
-                            placeholder="Tu nombre completo"
-                            className="w-full px-3.5 py-2.5 text-sm bg-gray-50/60 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
-                        />
-                    </div>
-
-                    <div>
-                        <label className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-gray-600 mb-1.5">
-                            <MdLocationOn className="text-gray-400 h-4 w-4" /> Ubicación
-                        </label>
-                        <input
-                            type="text"
-                            name="location"
-                            value={formData.location}
-                            onChange={handleChange}
-                            placeholder="Ej: Buenos Aires, Madrid..."
-                            className="w-full px-3.5 py-2.5 text-sm bg-gray-50/60 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
-                        />
-                    </div>
+                {/* Nombre */}
+                <div>
+                    <label className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-gray-600 mb-1.5">
+                        <MdPerson className="text-gray-400 h-4 w-4" /> Nombre
+                    </label>
+                    <input
+                        type="text"
+                        name="name"
+                        value={formData.name}
+                        onChange={handleChange}
+                        required
+                        placeholder="Tu nombre completo"
+                        className="w-full px-3.5 py-2.5 text-sm bg-gray-50/60 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
+                    />
                 </div>
 
                 {/* Biografía */}
@@ -371,7 +388,7 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
                 </div>
 
                 {/* Sección exclusiva para Profesores */}
-                {user?.role === "tutor" && (
+                {isTutor && (
                     <div className="pt-4 border-t border-gray-100 space-y-5">
                         {/* Modalidad y Precio */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -412,7 +429,25 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
                             </div>
                         </div>
 
-                        {/* Materias seleccionadas + Buscador con autocompletado */}
+                        {/* Ubicación solo para profesores presenciales o híbridos */}
+                        {requiresLocation && (
+                            <div>
+                                <label className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-gray-600 mb-1.5">
+                                    <MdLocationOn className="text-gray-400 h-4 w-4" /> Ubicación (zona o barrio)
+                                </label>
+                                <input
+                                    type="text"
+                                    name="location"
+                                    value={formData.location}
+                                    onChange={handleChange}
+                                    required
+                                    placeholder="Ej: Palermo, CABA"
+                                    className="w-full px-3.5 py-2.5 text-sm bg-gray-50/60 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
+                                />
+                            </div>
+                        )}
+
+                        {/* Buscador rápido de materias del catálogo */}
                         <div className="space-y-2.5" ref={subjectBoxRef}>
                             <div className="flex items-center justify-between">
                                 <label className="block text-xs font-bold uppercase tracking-wide text-gray-600">
@@ -424,7 +459,6 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
                                 </span>
                             </div>
 
-                            {/* Chips de materias activas (con botón × para quitar) */}
                             {selectedSubjectObjects.length > 0 && (
                                 <div className="flex flex-wrap gap-2">
                                     {selectedSubjectObjects.map((subject) => (
@@ -446,7 +480,6 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
                                 </div>
                             )}
 
-                            {/* Input único para buscar entre materias existentes o crear una nueva */}
                             <div className="relative">
                                 <div className="relative flex items-center">
                                     <MdSearch className="h-4 w-4 text-gray-400 absolute left-3.5 pointer-events-none" />
@@ -457,15 +490,21 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
                                         onChange={(e) => {
                                             setSubjectSearch(e.target.value);
                                             setIsSubjectDropdownOpen(true);
-                                            setSubjectError("");
                                         }}
                                         onKeyDown={(e) => {
                                             if (e.key === "Enter") {
                                                 e.preventDefault();
-                                                handleCreateOrSelectSubject();
+                                                const firstUnselected = filteredSuggestions.find(
+                                                    (s) => !formData.subjects.includes(s._id)
+                                                );
+                                                if (firstUnselected) {
+                                                    toggleSubject(firstUnselected._id);
+                                                    setSubjectSearch("");
+                                                    setIsSubjectDropdownOpen(false);
+                                                }
                                             }
                                         }}
-                                        placeholder="Buscá una materia o escribí una nueva (ej. Física)..."
+                                        placeholder="Escribí para buscar (ej. Física, React, Inglés...)"
                                         className="w-full pl-9 pr-8 py-2.5 text-sm bg-gray-50/70 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-all"
                                     />
                                     {subjectSearch && (
@@ -480,69 +519,53 @@ const EditProfileForm: React.FC<EditProfileFormProps> = ({
                                     )}
                                 </div>
 
-                                {/* Desplegable con coincidencias y opción de crear */}
                                 {isSubjectDropdownOpen && (
-                                    <div className="mt-1.5 bg-white border border-gray-200 rounded-xl shadow-lg max-h-48 overflow-y-auto divide-y divide-gray-100">
-                                        {!normalizedQuery && filteredSuggestions.length > 0 && (
-                                            <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-400 bg-gray-50/80">
-                                                Sugerencias rápidas
-                                            </div>
-                                        )}
+                                    <div className="mt-1.5 bg-white border border-gray-200 rounded-xl shadow-lg max-h-56 overflow-y-auto">
+                                        <div className="sticky top-0 px-3.5 py-1.5 text-[11px] font-semibold text-gray-500 bg-gray-50 border-b border-gray-100">
+                                            {hasSubjectQuery
+                                                ? `${filteredSuggestions.length} coincidencia${filteredSuggestions.length === 1 ? "" : "s"}`
+                                                : `${filteredSuggestions.length} materias disponibles — escribí o deslizá`}
+                                        </div>
 
-                                        {filteredSuggestions.map((subj) => {
-                                            const isAlreadySelected = formData.subjects.includes(subj._id);
-                                            return (
-                                                <button
-                                                    key={subj._id}
-                                                    type="button"
-                                                    onClick={() => {
-                                                        toggleSubject(subj._id);
-                                                        setSubjectSearch("");
-                                                        setIsSubjectDropdownOpen(false);
-                                                    }}
-                                                    className="w-full px-3.5 py-2.5 text-left text-xs flex items-center justify-between hover:bg-blue-50/60 transition-colors cursor-pointer"
-                                                >
-                                                    <span className="font-medium text-gray-800">
-                                                        {subj.name}
-                                                    </span>
-                                                    {isAlreadySelected ? (
-                                                        <span className="inline-flex items-center gap-1 text-primary font-semibold">
-                                                            <MdCheck className="h-4 w-4" /> Seleccionada
+                                        <div className="divide-y divide-gray-100">
+                                            {filteredSuggestions.map((subj) => {
+                                                const isAlreadySelected = formData.subjects.includes(subj._id);
+                                                return (
+                                                    <button
+                                                        key={subj._id}
+                                                        type="button"
+                                                        onClick={() => {
+                                                            toggleSubject(subj._id);
+                                                            setSubjectSearch("");
+                                                            setIsSubjectDropdownOpen(false);
+                                                        }}
+                                                        className="w-full px-3.5 py-2.5 text-left text-xs flex items-center justify-between hover:bg-blue-50/60 transition-colors cursor-pointer"
+                                                    >
+                                                        <span className="font-medium text-gray-800">
+                                                            {subj.name}
                                                         </span>
-                                                    ) : (
-                                                        <span className="text-gray-400">+ Agregar</span>
-                                                    )}
-                                                </button>
-                                            );
-                                        })}
+                                                        {isAlreadySelected ? (
+                                                            <span className="inline-flex items-center gap-1 text-primary font-semibold">
+                                                                <MdCheck className="h-4 w-4" /> Seleccionada
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-gray-400">+ Agregar</span>
+                                                        )}
+                                                    </button>
+                                                );
+                                            })}
 
-                                        {/* Si escribió algo que no existe exactamente, ofrecemos crearlo directo */}
-                                        {normalizedQuery.length > 0 && !hasExactMatch && (
-                                            <button
-                                                type="button"
-                                                onClick={handleCreateOrSelectSubject}
-                                                disabled={addingSubject}
-                                                className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-primary bg-blue-50/50 hover:bg-blue-50 flex items-center gap-2 transition-colors cursor-pointer"
-                                            >
-                                                <MdAdd className="h-4 w-4 flex-shrink-0" />
-                                                <span>
-                                                    {addingSubject
-                                                        ? "Creando materia..."
-                                                        : `Crear y agregar "${subjectSearch.trim()}"`}
-                                                </span>
-                                            </button>
-                                        )}
-
-                                        {normalizedQuery.length === 0 && filteredSuggestions.length === 0 && (
-                                            <p className="px-3.5 py-2.5 text-xs text-gray-400">
-                                                Escribí el nombre de una materia para buscar o crearla.
-                                            </p>
-                                        )}
+                                            {filteredSuggestions.length === 0 && (
+                                                <p className="px-3.5 py-3 text-xs text-gray-500">
+                                                    {hasSubjectQuery
+                                                        ? `No encontramos "${subjectSearch.trim()}". Probá con otra palabra o el área general (ej. Programación, Matemática o Lengua).`
+                                                        : "Ya agregaste todas las materias disponibles."}
+                                                </p>
+                                            )}
+                                        </div>
                                     </div>
                                 )}
                             </div>
-
-                            {subjectError && <p className="text-xs text-red-600">{subjectError}</p>}
                         </div>
                     </div>
                 )}

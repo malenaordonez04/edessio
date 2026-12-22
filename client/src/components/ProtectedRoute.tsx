@@ -1,4 +1,4 @@
-import { useSelector, type UseSelector } from "react-redux";
+import { useSelector} from "react-redux";
 import { Navigate, Outlet } from "react-router-dom";
 import { type RootState } from "../app/store";
 

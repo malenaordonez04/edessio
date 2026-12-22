@@ -4,7 +4,6 @@ import {
     MdCalendarToday, 
     MdMessage, 
     MdPerson, 
-    MdFavorite, 
     MdAccessTime 
 } from "react-icons/md";
 
