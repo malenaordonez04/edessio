@@ -225,14 +225,11 @@ export const requestPasswordReset = async (req: Request, res: Response) => {
             text: `Hola ${user.name},\n\nTu código de verificación es: ${code}\nVence en 15 minutos. Si no pediste este cambio, ignorá este mensaje.`
         });
 
-        const isRealEmail = process.env.EMAIL_MODE === "resend" && Boolean(process.env.RESEND_API_KEY);
-
-        res.status(200).json({
-            message: isRealEmail
-                ? "Te enviamos un código de 6 dígitos a tu correo."
-                : "Código generado (modo demo: también se imprimió en la consola del servidor).",
-            ...(!isRealEmail && { demoCode: code })
-        });
+        const isRealEmail =
+            (process.env.EMAIL_MODE === "resend" && Boolean(process.env.RESEND_API_KEY)) ||
+            (process.env.EMAIL_MODE === "brevo" &&
+                Boolean(process.env.BREVO_API_KEY) &&
+                Boolean(process.env.EMAIL_FROM));
     } catch (error) {
         console.error("Error al solicitar recuperación de contraseña:", error);
         res.status(500).json({ message: "Error al procesar la solicitud." });

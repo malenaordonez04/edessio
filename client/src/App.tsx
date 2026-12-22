@@ -9,6 +9,7 @@ import AdminPage from './pages/AdminPage';
 import FindTutorList from './pages/FindTutorPage';
 import TutorProfilePage from './pages/TutorProfilePage';
 import HomePage from "./pages/HomePage";
+import NotFoundPage from './pages/NotFoundPage';
 import Footer from './components/Footer';
 
 function App() {
@@ -33,6 +34,9 @@ function App() {
             <Route element={<AdminRoute />}>
               <Route path='/admin' element={<AdminPage />} />
             </Route>
+
+            {/* Pantalla 404 para rutas inexistentes */}
+            <Route path='*' element={<NotFoundPage />} />
           </Routes>
         </main>
         <Footer />

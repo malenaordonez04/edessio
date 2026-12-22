@@ -28,6 +28,11 @@ const stripSensitiveFields = (doc: Record<string, any>) => {
         preferences: _preferences,
         ...safeUser
     } = doc;
+
+    if (safeUser.role !== "tutor") {
+        delete safeUser.payoutInfo;
+    }
+
     return safeUser;
 };
 
@@ -57,14 +62,14 @@ export const getUserProfile = async (req: AuthRequest, res: Response) => {
         }
 
         const user = await User.findById(req.user.id)
-            .select("-password -resetPasswordCode -resetPasswordExpires -preferences")
+            .select("-password -resetPasswordCode -resetPasswordExpires -preferences +payoutInfo")
             .populate("subjects", "name");
 
         if (!user) {
             return res.status(404).json({ message: "Usuario no encontrado." });
         }
 
-        res.json(user);
+        res.json(stripSensitiveFields(user.toObject()));
     } catch (error) {
         console.error("Error al obtener perfil:", error);
         res.status(500).json({ message: "Error en el servidor." });
@@ -80,7 +85,7 @@ export const updateUserProfile = async (req: AuthRequest, res: Response) => {
             return res.status(401).json({ message: "No autorizado." });
         }
 
-        const user = await User.findById(req.user.id);
+        const user = await User.findById(req.user.id).select("+payoutInfo");
         if (!user) {
             return res.status(404).json({ message: "Usuario no encontrado." });
         }
@@ -131,6 +136,87 @@ export const updateUserProfile = async (req: AuthRequest, res: Response) => {
         }
         console.error("Error al actualizar perfil:", error);
         res.status(500).json({ message: "Error en el servidor." });
+    }
+};
+
+// PUT /api/profile/payout (Solo profesores)
+export const updatePayoutInfo = async (req: AuthRequest, res: Response) => {
+    try {
+        if (!req.user?.id) {
+            return res.status(401).json({ message: "No autorizado." });
+        }
+
+        const user = await User.findById(req.user.id).select("+payoutInfo");
+        if (!user) {
+            return res.status(404).json({ message: "Usuario no encontrado." });
+        }
+
+        if (user.role !== "tutor") {
+            return res.status(403).json({
+                message: "Solo las cuentas de profesor pueden cargar datos de cobro."
+            });
+        }
+
+        const accountHolder = String(req.body.accountHolder || "").trim();
+        const cleanCuit = String(req.body.cuitCuil || "").replace(/\D/g, "");
+        const cleanCbu = String(req.body.cbuOrCvu || "").replace(/\D/g, "");
+        const cleanAlias = String(req.body.alias || "").trim().toLowerCase();
+        const bankName = String(req.body.bankName || "").trim();
+
+        if (accountHolder.length < 4 || accountHolder.split(/\s+/).length < 2) {
+            return res.status(400).json({
+                message: "Ingresá nombre y apellido (o razón social) del titular de la cuenta."
+            });
+        }
+
+        if (!/^(20|23|24|27|30|33|34)\d{9}$/.test(cleanCuit)) {
+            return res.status(400).json({
+                message: "Ingresá un CUIT/CUIL válido de 11 dígitos (ej. 20-12345678-9)."
+            });
+        }
+
+        if (!cleanCbu && !cleanAlias) {
+            return res.status(400).json({
+                message: "Cargá al menos tu CBU/CVU (22 dígitos) o tu Alias."
+            });
+        }
+
+        if (cleanCbu && !/^\d{22}$/.test(cleanCbu)) {
+            return res.status(400).json({
+                message: "El CBU/CVU debe tener exactamente 22 dígitos numéricos."
+            });
+        }
+
+        if (cleanAlias && !/^[a-z0-9.-]{6,20}$/.test(cleanAlias)) {
+            return res.status(400).json({
+                message: "El Alias debe tener entre 6 y 20 caracteres (letras, números, punto o guion)."
+            });
+        }
+
+        if (bankName.length > 60) {
+            return res.status(400).json({
+                message: "El nombre del banco o billetera no puede superar los 60 caracteres."
+            });
+        }
+
+        user.payoutInfo = {
+            accountHolder,
+            cuitCuil: cleanCuit,
+            cbuOrCvu: cleanCbu,
+            alias: cleanAlias,
+            bankName,
+            updatedAt: new Date(),
+        };
+        user.markModified("payoutInfo");
+        await user.save();
+
+        res.json({
+            message: "Datos de cobro guardados correctamente.",
+            payoutInfo: user.payoutInfo,
+        });
+    } catch (error) {
+        console.error("Error al actualizar datos de cobro:", error);
+        res.status(500).json({ message: "Error en el servidor al guardar datos de cobro." });
     }
 };
 

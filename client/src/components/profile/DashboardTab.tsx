@@ -14,7 +14,8 @@ import {
     MdVerifiedUser,
     MdDoneAll,
     MdPeople,
-    MdPayment
+    MdPayment,
+    MdAccountBalance
 } from "react-icons/md";
 import { API_BASE_URL } from "../../config/api";
 
@@ -57,6 +58,12 @@ interface TutorStats {
     uniqueStudents: number;
 }
 
+interface PayoutStatus {
+    loaded: boolean;
+    configured: boolean;
+    destinationLabel: string;
+}
+
 interface DashboardTabProps {
     setActiveTab: (tab: string) => void;
 }
@@ -80,6 +87,11 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ setActiveTab }) => {
     const [bookings, setBookings] = useState<BookingItem[]>([]);
     const [conversationsCount, setConversationsCount] = useState<number>(0);
     const [tutorStats, setTutorStats] = useState<TutorStats | null>(null);
+    const [payoutStatus, setPayoutStatus] = useState<PayoutStatus>({
+        loaded: false,
+        configured: false,
+        destinationLabel: ""
+    });
     const [loading, setLoading] = useState<boolean>(true);
 
     const isTutor = user?.role === "tutor";
@@ -99,15 +111,34 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ setActiveTab }) => {
                 ];
 
                 if (isTutor) {
-                    requests.push(axios.get(API_BASE_URL + "/api/bookings/tutor-stats", config));
+                    requests.push(
+                        axios.get(API_BASE_URL + "/api/bookings/tutor-stats", config),
+                        axios.get(API_BASE_URL + "/api/profile", config)
+                    );
                 }
 
-                const [bookingsRes, conversationsRes, statsRes] = await Promise.all(requests);
+                const [bookingsRes, conversationsRes, statsRes, profileRes] = await Promise.all(requests);
 
                 setBookings(Array.isArray(bookingsRes.data) ? bookingsRes.data : []);
                 setConversationsCount(Array.isArray(conversationsRes.data) ? conversationsRes.data.length : 0);
                 if (isTutor && statsRes?.data) {
                     setTutorStats(statsRes.data);
+                }
+                if (isTutor && profileRes?.data) {
+                    const info = profileRes.data.payoutInfo;
+                    const configured = Boolean(
+                        info?.accountHolder && info?.cuitCuil && (info?.cbuOrCvu || info?.alias)
+                    );
+                    const label = info?.alias
+                        ? info.alias
+                        : info?.cbuOrCvu
+                            ? `CBU ••••${String(info.cbuOrCvu).slice(-4)}`
+                            : "";
+                    setPayoutStatus({
+                        loaded: true,
+                        configured,
+                        destinationLabel: label
+                    });
                 }
             } catch (error) {
                 console.error("Error al cargar datos del dashboard:", error);
@@ -122,7 +153,6 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ setActiveTab }) => {
         fetchDashboardData(true);
     }, [fetchDashboardData]);
 
-    // Refresca KPIs y listas en vivo ante cambios de reservas o pagos
     useEffect(() => {
         if (!token || !myId) return;
         const socket = io(API_BASE_URL);
@@ -178,6 +208,25 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ setActiveTab }) => {
                 </p>
             </div>
 
+            {/* Aviso si al profesor le falta cargar CBU/CVU o Alias */}
+            {isTutor && payoutStatus.loaded && !payoutStatus.configured && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <p className="text-sm text-amber-900 flex items-center gap-2 font-medium">
+                        <MdAccountBalance className="h-5 w-5 text-amber-600 flex-shrink-0" />
+                        <span>
+                            Todavía no cargaste tus datos de cobro (CBU/CVU o Alias). Configuralos para saber adónde liberar tus pagos.
+                        </span>
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => setActiveTab("profile")}
+                        className="text-sm font-bold text-amber-950 flex items-center gap-1 hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                        Cargar datos <MdArrowForward />
+                    </button>
+                </div>
+            )}
+
             {/* Métricas económicas y de desempeño (solo Profesor) */}
             {isTutor && tutorStats && (
                 <div className="space-y-3">
@@ -198,6 +247,11 @@ const DashboardTab: React.FC<DashboardTabProps> = ({ setActiveTab }) => {
                             <p className="text-[11px] text-white/65">
                                 Neto 80% • Histórico: ${tutorStats.totalReleased.toLocaleString("es-AR")}
                             </p>
+                            {payoutStatus.loaded && payoutStatus.configured && (
+                                <p className="text-[11px] text-white/75 truncate">
+                                    Destino: {payoutStatus.destinationLabel}
+                                </p>
+                            )}
                         </div>
 
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 space-y-1">

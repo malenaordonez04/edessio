@@ -136,7 +136,7 @@ const ProfilePage = () => {
     };
 
     const handleProfileUdpate = (updatedUser: Tutor) => {
-        // Hacemos merge para preservar cvUrl y verificationStatus si PUT /api/profile no los devuelve
+        // Hacemos merge para preservar cvUrl, verificationStatus y payoutInfo si PUT /api/profile no los devuelve
         setProfile((prev) => (prev ? { ...prev, ...updatedUser } : updatedUser));
         setIsModalOpen(false);
     };
@@ -172,6 +172,9 @@ const ProfilePage = () => {
                                     profile={profile}
                                     userRole={authUser?.role as "student" | "tutor" | undefined}
                                     onEditClick={() => setIsModalOpen(true)}
+                                    onPayoutUpdated={(payoutInfo) =>
+                                        setProfile((prev) => (prev ? { ...prev, payoutInfo } : prev))
+                                    }
                                 />
 
                                 {authUser?.role === "tutor" && (

@@ -12,8 +12,17 @@ export interface IUserPreferences {
     subjects?: Types.ObjectId[];
 }
 
+// Datos bancarios privados del profesor para liberar su saldo (nunca públicos)
+export interface IPayoutInfo {
+    accountHolder?: string;
+    cuitCuil?: string;
+    cbuOrCvu?: string;
+    alias?: string;
+    bankName?: string;
+    updatedAt?: Date;
+}
+
 // Interfaz de TypeScript: asegura el tipo real de cada campo en los controladores
-// (elimina errores como "Type 'unknown' is not assignable to type 'string'")
 export interface IUser extends Document {
     _id: Types.ObjectId;
     email: string;
@@ -29,6 +38,8 @@ export interface IUser extends Document {
     // Validación docente (CV + revisión del Admin)
     cvUrl?: string;
     verificationStatus?: VerificationStatus;
+    // Datos de cobro (solo se traen si se pide .select("+payoutInfo"))
+    payoutInfo?: IPayoutInfo;
     // Preferencias opcionales del alumno
     preferences?: IUserPreferences;
     // Recuperación de contraseña (solo se traen si se pide .select("+resetPasswordCode"))
@@ -39,24 +50,34 @@ export interface IUser extends Document {
     archivedContacts?: Types.ObjectId[];
 }
 
+const payoutInfoSchema = new Schema<IPayoutInfo>(
+    {
+        accountHolder: { type: String, trim: true, default: "" },
+        cuitCuil: { type: String, trim: true, default: "" },
+        cbuOrCvu: { type: String, trim: true, default: "" },
+        alias: { type: String, trim: true, lowercase: true, default: "" },
+        bankName: { type: String, trim: true, default: "" },
+        updatedAt: { type: Date },
+    },
+    { _id: false }
+);
+
 const userSchema = new Schema<IUser>(
     {
         email: {
             type: String,
             required: true,
             unique: true,
-            trim: true,      // Elimina espacios en blanco al inicio y al final
-            lowercase: true, // Guarda siempre el email en minúsculas
+            trim: true,
+            lowercase: true,
         },
         password: {
             type: String,
             required: true,
-            // Sin select: false para no romper bcrypt.compare en loginUser()
         },
         role: {
             type: String,
             required: true,
-            // Sumamos "admin" para el panel de métricas, pagos y aprobaciones
             enum: ["student", "tutor", "admin"],
         },
         name: {
@@ -73,7 +94,7 @@ const userSchema = new Schema<IUser>(
         modality: {
             type: String,
             enum: ["in-person", "remote", "hybrid"],
-            required: false, // Opcional para que no sea obligatorio en alumnos
+            required: false,
         },
         bio: {
             type: String,
@@ -81,7 +102,7 @@ const userSchema = new Schema<IUser>(
             default: "",
         },
         subjects: {
-            type: [{ type: Schema.Types.ObjectId, ref: "Subject" }], // Referencias a Subject
+            type: [{ type: Schema.Types.ObjectId, ref: "Subject" }],
             default: [],
         },
         profilePicture: {
@@ -100,7 +121,13 @@ const userSchema = new Schema<IUser>(
         verificationStatus: {
             type: String,
             enum: ["pending", "approved", "rejected"],
-            required: false, // Se asigna "pending" desde auth.controller solo cuando role === "tutor"
+            required: false,
+        },
+        // --- Datos de cobro para profesores (ocultos por defecto) ---
+        payoutInfo: {
+            type: payoutInfoSchema,
+            default: undefined,
+            select: false,
         },
         // --- Preferencias opcionales para alumnos ---
         preferences: {
@@ -119,8 +146,8 @@ const userSchema = new Schema<IUser>(
             },
         },
         archivedContacts: {
-                type: [{ type: Schema.Types.ObjectId, ref: "User" }],
-                default: [],
+            type: [{ type: Schema.Types.ObjectId, ref: "User" }],
+            default: [],
         },
         // --- Recuperación de contraseña (ocultos por defecto) ---
         resetPasswordCode: {
@@ -133,12 +160,10 @@ const userSchema = new Schema<IUser>(
         },
     },
     {
-        // Mongoose crea y actualiza automáticamente createdAt y updatedAt
         timestamps: true,
     }
 );
 
-// Conectamos la interfaz IUser (TypeScript) con userSchema (Mongoose/MongoDB)
 const User = model<IUser>("User", userSchema);
 
 export default User;

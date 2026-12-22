@@ -7,6 +7,15 @@ export interface ISubject {
     name: string;
 }
 
+export interface PayoutInfo {
+    accountHolder?: string;
+    cuitCuil?: string;
+    cbuOrCvu?: string;
+    alias?: string;
+    bankName?: string;
+    updatedAt?: string;
+}
+
 export interface Tutor {
     _id: string;
     name: string;
@@ -22,6 +31,7 @@ export interface Tutor {
     reviewCount?: number;
     cvUrl?: string;
     verificationStatus?: VerificationStatus;
+    payoutInfo?: PayoutInfo;
 }
 
 export interface Review {
