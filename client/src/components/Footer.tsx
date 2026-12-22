@@ -1,5 +1,5 @@
 import React from "react";
-import EdessioLogo from "../assets/icons/Edessio_logo_lettering.svg";
+import EdessioLogo from "../assets/icons/edessio_logo_lettering.svg";
 import { Link } from "react-router-dom";
 
 const Footer: React.FC = () => {

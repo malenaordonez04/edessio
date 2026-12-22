@@ -5,7 +5,7 @@ import axios from "axios";
 import { io } from "socket.io-client";
 import { logout } from "../features/auth/authSlice";
 import { type RootState } from "../app/store";
-import EdessioLogo from "../assets/icons/Edessio_logo_lettering.svg";
+import EdessioLogo from "../assets/icons/edessio_logo_lettering.svg";
 import Modal from "./Modal";
 import { FaTimes } from "react-icons/fa";
 import { IoMenu } from "react-icons/io5";
