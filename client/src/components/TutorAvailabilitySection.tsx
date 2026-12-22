@@ -3,12 +3,11 @@ import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import type { RootState } from "../app/store";
-import { MdExpandMore, MdExpandLess } from "react-icons/md";
 import { API_BASE_URL } from "../config/api";
 
 interface AvailableDay {
-    date: string;    // Ej: "2026-12-14"
-    dayName: string; // Ej: "Lunes"
+    date: string;    // Ej: "2026-12-22"
+    dayName: string; // Ej: "Martes"
     slots: string[]; // Ej: ["10:00", "14:00"]
 }
 
@@ -22,43 +21,6 @@ const formatShortDate = (dateStr: string): string => {
     return `${day}/${month}`;
 };
 
-const parseLocalDate = (dateStr: string): Date => {
-    const [year, month, day] = dateStr.split("-").map(Number);
-    return new Date(year, month - 1, day);
-};
-
-// Agrupa los días disponibles por semana calendario (lunes a domingo)
-const groupScheduleByWeek = (days: AvailableDay[]) => {
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const currentDayOfWeek = today.getDay() === 0 ? 7 : today.getDay(); // Lunes = 1 ... Domingo = 7
-    const daysUntilSunday = 7 - currentDayOfWeek;
-
-    const endOfThisWeek = new Date(today.getFullYear(), today.getMonth(), today.getDate() + daysUntilSunday);
-    const endOfNextWeek = new Date(endOfThisWeek.getFullYear(), endOfThisWeek.getMonth(), endOfThisWeek.getDate() + 7);
-
-    const thisWeek: AvailableDay[] = [];
-    const nextWeek: AvailableDay[] = [];
-    const followingWeek: AvailableDay[] = [];
-
-    days.forEach((day) => {
-        const d = parseLocalDate(day.date);
-        if (d <= endOfThisWeek) {
-            thisWeek.push(day);
-        } else if (d <= endOfNextWeek) {
-            nextWeek.push(day);
-        } else {
-            followingWeek.push(day);
-        }
-    });
-
-    return [
-        { label: "Esta semana", isCurrentWeek: true, days: thisWeek },
-        { label: "Próxima semana", isCurrentWeek: false, days: nextWeek },
-        { label: "En dos semanas", isCurrentWeek: false, days: followingWeek }
-    ].filter((group) => group.days.length > 0);
-};
-
 const TutorAvailabilitySection: React.FC<TutorAvailabilitySectionProps> = ({ tutorId, subjects = [] }) => {
     const { token, user } = useSelector((state: RootState) => state.auth);
     const navigate = useNavigate();
@@ -69,7 +31,6 @@ const TutorAvailabilitySection: React.FC<TutorAvailabilitySectionProps> = ({ tut
     const [selectedSubject, setSelectedSubject] = useState<string>("");
     const [selectedDate, setSelectedDate] = useState<string>("");
     const [selectedSlot, setSelectedSlot] = useState<string>("");
-    const [showMoreWeeks, setShowMoreWeeks] = useState<boolean>(false);
     const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
     const [submitting, setSubmitting] = useState(false);
     const [loading, setLoading] = useState(true);
@@ -164,30 +125,12 @@ const TutorAvailabilitySection: React.FC<TutorAvailabilitySectionProps> = ({ tut
     if (schedule.length === 0) {
         return (
             <p className="text-gray-500 text-sm py-2">
-                Este profesor no tiene horarios disponibles en los próximos 14 días. Podés consultarle por mensaje directo.
+                Este profesor no tiene horarios disponibles en los próximos 7 días. Podés consultarle por mensaje directo.
             </p>
         );
     }
 
-    const weekGroups = groupScheduleByWeek(schedule);
-    const primaryGroup = weekGroups[0];
-    const extraGroups = weekGroups.slice(1);
     const currentDaySlots = schedule.find((d) => d.date === selectedDate)?.slots || [];
-
-    const handleToggleMoreWeeks = () => {
-        if (showMoreWeeks) {
-            setShowMoreWeeks(false);
-            // Si había elegido una fecha de las semanas ocultas, volvemos al primer día de la semana principal
-            const isDateInPrimary = primaryGroup.days.some((d) => d.date === selectedDate);
-            if (!isDateInPrimary && primaryGroup.days.length > 0) {
-                setSelectedDate(primaryGroup.days[0].date);
-                setSelectedSlot("");
-                setFeedback(null);
-            }
-        } else {
-            setShowMoreWeeks(true);
-        }
-    };
 
     return (
         <div className="w-full text-left space-y-6">
@@ -214,115 +157,49 @@ const TutorAvailabilitySection: React.FC<TutorAvailabilitySectionProps> = ({ tut
                 </div>
             )}
 
-            {/* Paso 2: Semana principal + despliegue opcional de semanas siguientes */}
+            {/* Paso 2: Días disponibles (próximos 7 días) */}
             <div>
                 <p className="text-sm font-medium text-gray-600 mb-3">
                     {subjectNames.length > 1 ? "2. Elegí una fecha disponible:" : "1. Elegí una fecha disponible:"}
                 </p>
 
-                <div className="space-y-3.5">
-                    {/* Bloque principal (Esta semana) */}
-                    <div className="bg-white border-2 border-primary/20 rounded-2xl p-4 sm:p-5 shadow-sm">
-                        <div className="flex items-center justify-between mb-3">
-                            <div className="flex items-center gap-2">
-                                <span className="h-2 w-2 rounded-full bg-secondary" />
-                                <span className="text-sm font-bold text-primary tracking-tight">
-                                    {primaryGroup.label}
-                                </span>
-                            </div>
-
-                            {primaryGroup.isCurrentWeek && (
-                                <span className="text-[11px] font-semibold bg-blue-50 text-primary px-2.5 py-0.5 rounded-full">
-                                    Más próximo
-                                </span>
-                            )}
+                <div className="bg-white border-2 border-primary/20 rounded-2xl p-4 sm:p-5 shadow-sm">
+                    <div className="flex items-center justify-between mb-3">
+                        <div className="flex items-center gap-2">
+                            <span className="h-2 w-2 rounded-full bg-secondary" />
+                            <span className="text-sm font-bold text-primary tracking-tight">
+                                Próximos 7 días
+                            </span>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:gap-3">
-                            {primaryGroup.days.map((item) => {
-                                const isSelected = selectedDate === item.date;
-                                return (
-                                    <button
-                                        key={item.date}
-                                        type="button"
-                                        onClick={() => {
-                                            setSelectedDate(item.date);
-                                            setSelectedSlot("");
-                                            setFeedback(null);
-                                        }}
-                                        className={`px-4 py-3 min-h-[46px] rounded-xl text-sm font-semibold transition-all cursor-pointer text-center ${
-                                            isSelected
-                                                ? "bg-primary text-white shadow-sm"
-                                                : "bg-slate-50 text-gray-800 border border-gray-200 hover:border-primary hover:bg-white"
-                                        }`}
-                                    >
-                                        {item.dayName} {formatShortDate(item.date)}
-                                    </button>
-                                );
-                            })}
-                        </div>
+                        <span className="text-[11px] font-semibold bg-blue-50 text-primary px-2.5 py-0.5 rounded-full">
+                            Disponibilidad actual
+                        </span>
                     </div>
 
-                    {/* Botón desplegable para ver semanas siguientes */}
-                    {extraGroups.length > 0 && (
-                        <div>
-                            <button
-                                type="button"
-                                onClick={handleToggleMoreWeeks}
-                                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-primary bg-blue-50/70 hover:bg-blue-100/70 border border-blue-100 transition-colors cursor-pointer"
-                            >
-                                <span>
-                                    {showMoreWeeks
-                                        ? "Ocultar próximas semanas"
-                                        : primaryGroup.isCurrentWeek
-                                        ? "¿No podés esta semana? Mirá los horarios de la próxima"
-                                        : "¿Buscás más adelante? Ver fechas siguientes"}
-                                </span>
-                                {showMoreWeeks ? (
-                                    <MdExpandLess className="h-5 w-5" />
-                                ) : (
-                                    <MdExpandMore className="h-5 w-5" />
-                                )}
-                            </button>
-                        </div>
-                    )}
-
-                    {/* Semanas siguientes (se muestran solo al desplegar) */}
-                    {showMoreWeeks &&
-                        extraGroups.map((group) => (
-                            <div
-                                key={group.label}
-                                className="bg-slate-50/70 border border-gray-200/70 rounded-2xl px-4 py-3.5"
-                            >
-                                <span className="block text-xs font-semibold uppercase tracking-wider text-gray-500 mb-3">
-                                    {group.label}
-                                </span>
-
-                                <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:gap-3">
-                                    {group.days.map((item) => {
-                                        const isSelected = selectedDate === item.date;
-                                        return (
-                                            <button
-                                                key={item.date}
-                                                type="button"
-                                                onClick={() => {
-                                                    setSelectedDate(item.date);
-                                                    setSelectedSlot("");
-                                                    setFeedback(null);
-                                                }}
-                                                className={`px-4 py-3 min-h-[46px] rounded-xl text-sm font-semibold transition-all cursor-pointer text-center ${
-                                                    isSelected
-                                                        ? "bg-primary text-white shadow-sm"
-                                                        : "bg-white/90 text-gray-700 border border-gray-200 hover:border-primary hover:text-gray-900"
-                                                }`}
-                                            >
-                                                {item.dayName} {formatShortDate(item.date)}
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                        ))}
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:gap-3">
+                        {schedule.map((item) => {
+                            const isSelected = selectedDate === item.date;
+                            return (
+                                <button
+                                    key={item.date}
+                                    type="button"
+                                    onClick={() => {
+                                        setSelectedDate(item.date);
+                                        setSelectedSlot("");
+                                        setFeedback(null);
+                                    }}
+                                    className={`px-4 py-3 min-h-[46px] rounded-xl text-sm font-semibold transition-all cursor-pointer text-center ${
+                                        isSelected
+                                            ? "bg-primary text-white shadow-sm"
+                                            : "bg-slate-50 text-gray-800 border border-gray-200 hover:border-primary hover:bg-white"
+                                    }`}
+                                >
+                                    {item.dayName} {formatShortDate(item.date)}
+                                </button>
+                            );
+                        })}
+                    </div>
                 </div>
             </div>
 
