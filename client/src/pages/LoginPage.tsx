@@ -78,37 +78,44 @@ const LoginPage: React.FC = () => {
 
     const handleRequestResetCode = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
+        if (resetLoading) return; // Evita doble envío que sobrescribe el código anterior
+
         setResetMessage("");
         setResetMessageType("");
         setDemoCode(null);
         setResetLoading(true);
 
         try {
-            const res = await axios.post(API_BASE_URL + "/api/auth/forgot-password", {
-                email: resetEmail.trim()
-            });
+            const res = await axios.post(
+                API_BASE_URL + "/api/auth/forgot-password",
+                { email: resetEmail.trim() },
+                { timeout: 15000 }
+            );
 
-            // Breve pausa para simular la llegada del correo al usuario
-            setTimeout(() => {
-                setDemoCode(res.data?.demoCode || null);
-                setResetStep("code");
-                setResetMessage(res.data?.message || "Te enviamos un código de 6 dígitos.");
-                setResetMessageType("success");
-                setResetLoading(false);
-            }, 1200);
+            setDemoCode(res.data?.demoCode || null);
+            setResetStep("code");
+            setResetMessage(res.data?.message || "Te enviamos un código de 6 dígitos.");
+            setResetMessageType("success");
         } catch (error) {
-            setResetLoading(false);
             setResetMessageType("error");
-            if (axios.isAxiosError(error) && error.response) {
+            if (axios.isAxiosError(error) && error.code === "ECONNABORTED") {
+                setResetMessage(
+                    "El servidor tardó demasiado en responder. Revisá tu correo o intentá nuevamente."
+                );
+            } else if (axios.isAxiosError(error) && error.response) {
                 setResetMessage(error.response.data.message || "No se pudo enviar el código.");
             } else {
                 setResetMessage("Error al conectar con el servidor.");
             }
+        } finally {
+            setResetLoading(false);
         }
     };
 
     const handleResetPasswordSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
+        if (resetLoading) return;
+
         setResetMessage("");
         setResetMessageType("");
 
